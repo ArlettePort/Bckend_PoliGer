@@ -125,3 +125,58 @@ def rate_limit_check(max_requests=10, time_window=60):
 
         return wrapper
     return decorator
+
+
+def async_operation(celery_task, operation_name="Operación"):
+    """
+    Decorador que convierte un endpoint en una operación asincrónica.
+    El endpoint ahora retorna 202 Accepted con operation_id para polling.
+
+    Uso:
+        @async_operation(generar_reporte_task, "Generación de reporte")
+        @api_view(['POST'])
+        @permission_classes([IsAuthenticated])
+        def generar_reporte(request):
+            modelo = request.data.get('modelo')
+            return celery_task, modelo, request.user.id
+    """
+    def decorator(view_func):
+        @wraps(view_func)
+        def wrapper(request, *args, **kwargs):
+            from ..async_operations import AsyncOperation, AsyncOperationResponse
+
+            try:
+                # Ejecutar view para obtener argumentos de task
+                task_args = view_func(request, *args, **kwargs)
+
+                # Si view retorna un Response, es un error
+                if isinstance(task_args, Response):
+                    return task_args
+
+                # task_args debe ser tupla: (task, arg1, arg2, ...)
+                if not isinstance(task_args, tuple) or not task_args:
+                    logger.error(f"View {view_func.__name__} debe retornar tupla con task_args")
+                    return Response(
+                        {'error': 'Error configurando operación asincrónica'},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                    )
+
+                task = task_args[0]
+                task_args_list = task_args[1:] if len(task_args) > 1 else ()
+
+                # Crear operación
+                async_op = AsyncOperation()
+                async_op.start(task, *task_args_list)
+
+                logger.info(f"Operación async iniciada: {operation_name} ({async_op.operation_id})")
+                return AsyncOperationResponse.initiate(async_op.operation_id, operation_name)
+
+            except Exception as e:
+                logger.exception(f"Error en async_operation decorator: {e}")
+                return Response(
+                    {'error': 'Error iniciando operación asincrónica'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+        return wrapper
+    return decorator

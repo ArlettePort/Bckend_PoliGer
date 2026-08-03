@@ -23,6 +23,7 @@ from ..view_modules.prediccion_views import (
     germinaciones_validadas, exportar_reentrenamiento_germinacion,
     reentrenar_modelos, conteos_reentrenamiento, reentrenamiento_status,
 )
+from ..view_modules.async_views import get_async_operation_status, delete_async_operation
 
 # Configurar el router para los ViewSets
 router = DefaultRouter()
@@ -135,5 +136,11 @@ urlpatterns = [
     path('api/predicciones/reentrenar/', reentrenar_modelos, name='reentrenar_modelos'),
     path('api/predicciones/reentrenamiento-status/<str:task_id>/', reentrenamiento_status, name='reentrenamiento_status'),
     path('api/predicciones/conteos-reentrenamiento/', conteos_reentrenamiento, name='conteos_reentrenamiento'),
+
+    # =============================================================================
+    # OPERACIONES ASINCRÓNICAS (genérico para polling)
+    # =============================================================================
+    path('api/async-operations/<str:operation_id>/', get_async_operation_status, name='get_async_operation_status'),
+    path('api/async-operations/<str:operation_id>/delete/', delete_async_operation, name='delete_async_operation'),
 
 ]

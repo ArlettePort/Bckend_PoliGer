@@ -153,3 +153,80 @@ def check_and_send_notifications():
     except Exception as e:
         logger.exception("Error en verificación de notificaciones")
         raise
+
+
+@shared_task(
+    time_limit=300,  # 5 minutos máximo
+    soft_time_limit=280,  # Alerta a los 4m 40s
+    bind=True,
+)
+def generar_reporte_async_task(self, modelo, formato, filtros=None, user_id=None):
+    """Task asíncrona para generar reportes (PDF/Excel)"""
+    from django.contrib.auth.models import User
+
+    try:
+        if user_id:
+            usuario = User.objects.get(id=user_id)
+            logger.info(f"Generando reporte {modelo} ({formato}) para {usuario.username}")
+
+        # Importar servicio de reportes
+        from .services.reporte_service import ReporteService
+        service = ReporteService()
+
+        if modelo == 'polinizaciones':
+            resultado = service.generar_reporte_polinizaciones(formato, filtros)
+        elif modelo == 'germinaciones':
+            resultado = service.generar_reporte_germinaciones(formato, filtros)
+        else:
+            raise ValueError(f"Modelo inválido: {modelo}")
+
+        logger.info(f"Reporte generado exitosamente: {modelo} ({formato})")
+        return {
+            'success': True,
+            'mensaje': 'Reporte generado exitosamente',
+            'modelo': modelo,
+            'formato': formato,
+            'archivo': resultado
+        }
+
+    except Exception as e:
+        logger.exception(f"Error generando reporte {modelo} ({formato})")
+        raise
+
+
+@shared_task(
+    time_limit=60,
+    soft_time_limit=55,
+    bind=True,
+)
+def exportar_datos_async_task(self, modelo, formato, user_id=None):
+    """Task asíncrona para exportar datos (CSV)"""
+    from django.contrib.auth.models import User
+
+    try:
+        if user_id:
+            usuario = User.objects.get(id=user_id)
+            logger.info(f"Exportando {modelo} ({formato}) para {usuario.username}")
+
+        from .services.export_service import ExportService
+        service = ExportService()
+
+        if modelo == 'polinizaciones':
+            resultado = service.exportar_polinizaciones(formato)
+        elif modelo == 'germinaciones':
+            resultado = service.exportar_germinaciones(formato)
+        else:
+            raise ValueError(f"Modelo inválido: {modelo}")
+
+        logger.info(f"Exportación completada: {modelo} ({formato})")
+        return {
+            'success': True,
+            'mensaje': 'Exportación completada',
+            'modelo': modelo,
+            'formato': formato,
+            'archivo': resultado
+        }
+
+    except Exception as e:
+        logger.exception(f"Error exportando {modelo} ({formato})")
+        raise
