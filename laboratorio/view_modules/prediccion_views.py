@@ -16,17 +16,22 @@ from ..serializers import PolinizacionSerializer
 from ..services.prediccion_service import prediccion_service
 from ..permissions import require_germinacion_access, require_polinizacion_access
 from ..decorators import safe_endpoint
+from ..rate_limiting import (
+    ExpensiveOperationThrottle, RateLimitChecker, rate_limit_decorator,
+    BruteForceProtection, extract_client_ip
+)
 
 logger = logging.getLogger(__name__)
 
 # Throttles personalizados para operaciones sensibles
-class ReentrenamientoThrottle(UserRateThrottle):
+class ReentrenamientoThrottle(ExpensiveOperationThrottle):
+    """Throttle para reentrenamiento: máximo 1 por hora (más restrictivo)"""
     scope = 'reentrenamiento'
-    rate = '5/hour'  # Max 5 reentrenamientos por hora
+    rate = '1/hour'
 
 class ConteosReentrenamientoThrottle(UserRateThrottle):
     scope = 'conteos_reentrenamiento'
-    rate = '60/hour'  # Max 60 consultas por hora
+    rate = '60/hour'
 
 
 @api_view(['POST'])
@@ -782,76 +787,62 @@ def exportar_reentrenamiento_germinacion(request):
 @throttle_classes([ReentrenamientoThrottle])
 def reentrenar_modelos(request):
     """
-    Reentrena los modelos ML con datos actuales de la DB (ASÍNCRONO).
-    Solo admins. Requiere mínimo 1000 registros válidos por modelo.
-
-    Body: { "modelo": "polinizacion" | "germinacion" | "ambos" }
-
-    Response (202 Accepted):
-    {
-        "success": true,
-        "message": "Reentrenamiento iniciado",
-        "task_id": "abc123...",
-        "modelo": "polinizacion",
-        "status_url": "/api/predicciones/reentrenamiento-status/abc123/"
-    }
+    Reentrena los modelos ML (ASÍNCRONO).
+    Solo admins. Rate limited: máximo 1 por hora.
     """
     from django.core.cache import cache
     from ..tasks import reentrenar_modelos_task
-
-    modelo = request.data.get('modelo', 'ambos')
-    modelos_validos = ('polinizacion', 'germinacion', 'ambos')
-
-    # Validar tipo
-    if not isinstance(modelo, str):
-        logger.warning(f"Modelo debe ser string, recibido: {type(modelo)}")
-        return Response({'error': 'Modelo debe ser string'}, status=400)
-
-    # Validar valores
-    if modelo not in modelos_validos:
-        logger.warning(f"Modelo inválido: {modelo}")
-        return Response(
-            {'error': f'Modelo inválido. Opciones válidas: {", ".join(modelos_validos)}'},
-            status=400
-        )
-
-    # Verificar si hay reentrenamiento activo (evitar race condition)
-    lock_key = 'reentrenamiento_activo'
-    if cache.get(lock_key):
-        logger.warning(f"Intento de reentrenamiento cuando uno está activo, usuario: {request.user.username}")
-        return Response(
-            {
-                'error': 'Ya hay un reentrenamiento en progreso. Intenta en 5 minutos.',
-                'message': 'Un administrador ya inició un reentrenamiento. Por favor espera a que termine antes de iniciar otro.'
-            },
-            status=429
-        )
-
-    # Establecer lock
-    cache.set(lock_key, True, 3600)  # 1 hora timeout
+    from ..validators import InputValidator
+    from django.core.exceptions import ValidationError as DjangoValidationError
 
     try:
-        # Enviar task asíncrona a Celery
+        # Validar modelo
+        modelo = request.data.get('modelo', 'ambos')
+        modelos_validos = ['polinizacion', 'germinacion', 'ambos']
+
+        try:
+            modelo = InputValidator.validate_choice(modelo, 'modelo', modelos_validos)
+        except DjangoValidationError as e:
+            logger.warning(f"Invalid modelo: {modelo}")
+            return Response({'error': str(e)}, status=400)
+
+        # Verificar si hay reentrenamiento activo globalmente
+        lock_key = 'reentrenamiento_activo'
+        if cache.get(lock_key):
+            logger.warning(f"Reentrenamiento bloqueado: uno ya activo, usuario: {request.user.username}")
+            response = Response(
+                {
+                    'error': 'Ya hay un reentrenamiento en progreso. Por favor intenta más tarde.',
+                },
+                status=429
+            )
+            response['Retry-After'] = '300'  # 5 minutos
+            return response
+
+        # Establecer lock
+        cache.set(lock_key, True, 3600)
+
+        # Enviar task asíncrona
         task = reentrenar_modelos_task.delay(modelo, request.user.id)
 
-        logger.info(f"Reentrenamiento iniciado por {request.user.username}: {modelo} (task_id={task.id})")
+        logger.info(f"Reentrenamiento iniciado: user={request.user.username}, modelo={modelo}, task_id={task.id}")
 
         return Response(
             {
                 'success': True,
-                'message': 'Reentrenamiento iniciado. Esto puede tardar 30 minutos.',
+                'message': 'Reentrenamiento iniciado',
                 'task_id': task.id,
                 'modelo': modelo,
                 'status_url': f'/api/predicciones/reentrenamiento-status/{task.id}/'
             },
-            status=202  # 202 Accepted
+            status=202
         )
 
     except Exception as e:
-        logger.exception(f"Error iniciando reentrenamiento")
-        cache.delete(lock_key)  # Limpiar lock si falla
+        logger.exception(f"Error iniciando reentrenamiento para user={request.user.id}")
+        cache.delete('reentrenamiento_activo')
         return Response(
-            {'error': 'No se pudo iniciar el reentrenamiento. Intenta más tarde.'},
+            {'error': 'Error iniciando reentrenamiento. Intenta de nuevo más tarde.'},
             status=500
         )
 

@@ -2,6 +2,8 @@ import logging
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.decorators import throttle_classes
+from rest_framework.throttling import UserRateThrottle
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -9,8 +11,15 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .authentication import get_tokens_for_user
 from django.utils import timezone
 from ..core.permissions import IsAdministrator
+from ..rate_limiting import BruteForceProtection, extract_client_ip
 
 logger = logging.getLogger(__name__)
+
+
+class LoginThrottle(UserRateThrottle):
+    """Throttle para login: máximo 20 intentos por 15 minutos"""
+    scope = 'auth'
+    rate = '20/15m'
 
 
 class HealthCheckView(APIView):
@@ -61,22 +70,53 @@ class RegisterView(APIView):
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [LoginThrottle]
 
     def post(self, request):
-        username = request.data.get('username')
-        password = request.data.get('password')
+        username = request.data.get('username', '').strip()
+        password = request.data.get('password', '')
+        client_ip = extract_client_ip(request)
 
+        # Validar inputs básicos
         if not username or not password:
             return Response(
-                {'error': 'Por favor proporcione usuario y contrasena'},
+                {'error': 'Credenciales incompletas'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # Verificar si IP está bloqueada por brute force
+        if BruteForceProtection.is_blocked(client_ip, 'login_ip'):
+            lockout_time = BruteForceProtection.get_lockout_time(client_ip, 'login_ip')
+            logger.warning(f"Login attempt from blocked IP: {client_ip}, lockout_time={lockout_time}s")
+            response = Response(
+                {'error': 'Demasiados intentos fallidos. Por favor intenta de nuevo más tarde.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+            response['Retry-After'] = str(lockout_time)
+            return response
+
+        # Verificar si usuario está bloqueado por brute force
+        if BruteForceProtection.is_blocked(username, 'login_username'):
+            lockout_time = BruteForceProtection.get_lockout_time(username, 'login_username')
+            logger.warning(f"Login attempt for blocked user: {username}, lockout_time={lockout_time}s")
+            response = Response(
+                {'error': 'Demasiados intentos fallidos. Por favor intenta de nuevo más tarde.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+            response['Retry-After'] = str(lockout_time)
+            return response
+
+        # Intentar autenticación
         user = authenticate(username=username, password=password)
 
         if user is not None:
             if user.is_active:
+                # Login exitoso: resetear contadores de brute force
+                BruteForceProtection.record_successful_attempt(username, 'login_username')
+                BruteForceProtection.record_successful_attempt(client_ip, 'login_ip')
+
                 tokens = get_tokens_for_user(user)
+
                 try:
                     from ..services.notification_service import notification_service
                     notification_service.crear_notificacion_sistema(
@@ -88,13 +128,21 @@ class LoginView(APIView):
                     )
                 except Exception as e:
                     logger.warning(f"No se pudo crear notificacion de login para {user.username}: {e}")
+
+                logger.info(f"Successful login: user={username}, ip={client_ip}")
                 return Response(tokens, status=status.HTTP_200_OK)
             else:
+                logger.warning(f"Login attempted for inactive user: {username}")
                 return Response(
-                    {'error': 'Esta cuenta esta desactivada'},
+                    {'error': 'Credenciales invalidas'},
                     status=status.HTTP_401_UNAUTHORIZED
                 )
         else:
+            # Login fallido: registrar intento
+            BruteForceProtection.record_failed_attempt(username, 'login_username')
+            BruteForceProtection.record_failed_attempt(client_ip, 'login_ip')
+
+            logger.warning(f"Failed login attempt: user={username}, ip={client_ip}")
             return Response(
                 {'error': 'Credenciales invalidas'},
                 status=status.HTTP_401_UNAUTHORIZED
