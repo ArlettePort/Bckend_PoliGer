@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter, OrderingFilter
+from rest_framework.throttling import UserRateThrottle
 from django_filters.rest_framework import DjangoFilterBackend
 from django.http import HttpResponse
 from django.db import transaction
@@ -35,6 +36,10 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 logger = logging.getLogger(__name__)
 
 
+class GerminacionExportThrottle(UserRateThrottle):
+    """Throttle para exportaciones de germinaciones: máximo 2 por hora"""
+    scope = 'expensive_operations'
+    rate = '2/hour'
 
 
 
@@ -1441,7 +1446,7 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
 
     @action(detail=False, methods=['get'], url_path='exportar_predicciones_csv')
     def exportar_predicciones_csv(self, request):
-        """Exporta predicciones de germinación a CSV"""
+        """Exporta predicciones de germinación a CSV (RATE LIMITED: 2/hora)"""
         try:
             from datetime import datetime as dt
 

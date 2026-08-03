@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.throttling import UserRateThrottle
 from django.http import HttpResponse
 from django.db import transaction
 from django.utils.decorators import method_decorator
@@ -33,6 +34,12 @@ from ..validators import InputValidator, PolinizacionValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
 
 logger = logging.getLogger(__name__)
+
+
+class PolinizacionExportThrottle(UserRateThrottle):
+    """Throttle para exportaciones de polinizaciones: máximo 2 por hora"""
+    scope = 'expensive_operations'
+    rate = '2/hour'
 
 
 # Paginación para Polinizaciones
