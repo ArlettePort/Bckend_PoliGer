@@ -15,7 +15,6 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.conf import settings
 from datetime import timedelta
-import csv
 import io
 import os
 import re
