@@ -11,8 +11,7 @@ from datetime import timedelta, datetime, date
 import logging
 import json
 
-from ..models import Polinizacion, Germinacion
-from ..models.estadisticas_models import EstadisticasModeloSnapshot, AlertaEstadisticas
+from ..models import Polinizacion, Germinacion, EstadisticasModeloSnapshot, AlertaEstadisticas
 from ..core.permissions import IsAdministrator
 from ..ml.predictors import get_predictor, get_germinacion_predictor
 
@@ -39,7 +38,6 @@ class EstadisticasViewSet(viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     @action(detail=False, methods=['GET'])
-    @permission_classes([IsAuthenticated])
     def modelo_polinizacion(self, request):
         """
         Estadísticas del modelo de polinización
@@ -93,7 +91,6 @@ class EstadisticasViewSet(viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['GET'])
-    @permission_classes([IsAuthenticated])
     def modelo_germinacion(self, request):
         """
         Estadísticas del modelo de germinación
@@ -148,7 +145,6 @@ class EstadisticasViewSet(viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['GET'])
-    @permission_classes([IsAuthenticated])
     def registros_sistema(self, request):
         """
         Estadísticas de registros en el sistema
@@ -216,7 +212,6 @@ class EstadisticasViewSet(viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['GET'])
-    @permission_classes([IsAuthenticated])
     def resumen_general(self, request):
         """
         Resumen general del sistema
@@ -270,7 +265,6 @@ class EstadisticasViewSet(viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['GET'])
-    @permission_classes([IsAuthenticated])
     def historico_metricas(self, request):
         """
         Obtiene histórico de métricas por modelo (últimos 30 días)
@@ -313,7 +307,6 @@ class EstadisticasViewSet(viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['GET'])
-    @permission_classes([IsAuthenticated])
     def alertas_activas(self, request):
         """
         Obtiene alertas activas del sistema
@@ -349,7 +342,6 @@ class EstadisticasViewSet(viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['POST'])
-    @permission_classes([IsAuthenticated])
     def guardar_snapshot(self, request):
         """
         Guarda un snapshot de las métricas actuales
@@ -455,7 +447,6 @@ class EstadisticasViewSet(viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['GET'])
-    @permission_classes([IsAuthenticated])
     def exportar_pdf(self, request):
         """
         Exporta estadísticas a PDF

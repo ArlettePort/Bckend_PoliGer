@@ -49,11 +49,11 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.AddIndex(
-            model_name='estadisticasmodelossnapshot',
+            model_name='estadisticas_modelo_snapshot',
             index=models.Index(fields=['modelo', 'fecha'], name='idx_estadi_modelo_fecha'),
         ),
         migrations.AddIndex(
-            model_name='estadisticasmodelossnapshot',
+            model_name='estadisticas_modelo_snapshot',
             index=models.Index(fields=['fecha'], name='idx_estadisticas_fecha'),
         ),
         migrations.AddIndex(
