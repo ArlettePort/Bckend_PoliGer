@@ -115,7 +115,7 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
             )
         except DjangoValidationError as e:
             return Response(
-                {'error': str(e)},
+                {'error': 'Error procesando tu solicitud. Intenta de nuevo más tarde.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -134,7 +134,7 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
         except DjangoValidationError as e:
             logger.warning(f"Input validation failed: {e}")
             return Response(
-                {'error': str(e)},
+                {'error': 'Error procesando tu solicitud. Intenta de nuevo más tarde.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -1094,7 +1094,7 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
         except Exception as e:
             logger.exception(f"Error generando PDF: {e}")
             response = HttpResponse(
-                f'Error generando PDF: {str(e)}',
+                'Error generando PDF. Intenta de nuevo más tarde.',
                 status=500,
                 content_type='text/plain'
             )
@@ -1216,7 +1216,7 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
         except Exception as e:
             logger.error(f"Error cambiando estado de germinación: {e}")
             return Response(
-                {'error': f'Error cambiando estado: {str(e)}'},
+                {'error': 'Error cambiando estado. Intenta de nuevo más tarde.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
@@ -1263,7 +1263,7 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
         except Exception as e:
             logger.error(f"Error obteniendo alertas de germinación: {e}")
             return Response(
-                {'error': f'Error al obtener alertas: {str(e)}'}, 
+                {'error': 'Error al obtener alertas. Intenta de nuevo más tarde.'}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1333,7 +1333,7 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
         except Exception as e:
             logger.error(f"Error marcando germinación como revisada: {e}")
             return Response(
-                {'error': f'Error al marcar como revisada: {str(e)}'}, 
+                {'error': 'Error al marcar como revisada. Intenta de nuevo más tarde.'}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 

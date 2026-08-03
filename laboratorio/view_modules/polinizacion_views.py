@@ -797,9 +797,9 @@ class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandle
             })
             
         except Exception as e:
-            logger.error(f"Error obteniendo alertas de polinización: {e}")
+            logger.exception(f"Error obteniendo alertas de polinización")
             return Response(
-                {'error': f'Error al obtener alertas: {str(e)}'}, 
+                {'error': 'Error al obtener alertas. Intenta de nuevo más tarde.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 

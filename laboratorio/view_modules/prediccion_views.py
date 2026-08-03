@@ -48,10 +48,10 @@ def prediccion_germinacion(request):
         return Response(resultado)
         
     except Exception as e:
-        logger.error(f"Error en predicción de germinación: {e}")
+        logger.exception(f"Error en predicción de germinación")
         return Response(
-            {'error': f'Error en predicción: {str(e)}'},
-            status=500
+            {'error': 'Error procesando tu solicitud. Intenta de nuevo más tarde.'},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 
 
@@ -157,8 +157,9 @@ def predicciones_alertas(request):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def cambiar_estado_polinizacion(request, pk):
-    """Cambia el estado de una polinización desde las alertas"""
+    """Cambia el estado de una polinización desde las alertas (TRANSACCIÓN ATÓMICA)"""
     try:
         polinizacion = Polinizacion.objects.get(numero=pk)
         nuevo_estado = request.data.get('estado')
@@ -206,10 +207,10 @@ def cambiar_estado_polinizacion(request, pk):
             status=404
         )
     except Exception as e:
-        logger.error(f"Error cambiando estado de polinización {pk}: {e}")
+        logger.exception(f"Error cambiando estado de polinización {pk}")
         return Response(
-            {'error': f'Error interno: {str(e)}'}, 
-            status=500
+            {'error': 'Error actualizando polinización. Intenta de nuevo más tarde.'},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 
 
