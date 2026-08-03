@@ -10,7 +10,6 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.throttling import UserRateThrottle
 from django.http import HttpResponse
 from django.db import transaction
-from django.utils.decorators import method_decorator
 from django.db.models import Q, Count
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -159,7 +158,6 @@ class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandle
 
     def get_queryset(self):
         """Optimizar consulta con select_related"""
-        from django.db.models import Q
         queryset = Polinizacion.objects.select_related(
             'creado_por'
         ).order_by('-fecha_creacion')
@@ -1196,100 +1194,6 @@ class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandle
         except Exception as e:
             return self.handle_error(e, "Error obteniendo opciones de ubicación")
 
-    def _generate_simple_pdf(self, user, polinizaciones, search=""):
-        """Genera PDF simple cuando ReportGenerator no está disponible"""
-        try:
-            from reportlab.pdfgen import canvas
-            from reportlab.lib.pagesizes import letter
-            from datetime import datetime
-            
-            # Crear respuesta HTTP para PDF
-            response = HttpResponse(content_type='application/pdf')
-            search_text = f" - Búsqueda: {search}" if search else ""
-            filename = f"mis_polinizaciones_{user.username}{search_text}.pdf"
-            response['Content-Disposition'] = f'attachment; filename="{filename}"'
-            
-            # Agregar headers adicionales para evitar problemas de CORS y content negotiation
-            response['Access-Control-Allow-Origin'] = '*'
-            response['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
-            response['Access-Control-Allow-Headers'] = 'Authorization, Content-Type, Accept'
-            response['Access-Control-Expose-Headers'] = 'Content-Disposition'
-            response['Cache-Control'] = 'no-cache'
-            
-            # Crear PDF
-            buffer = io.BytesIO()
-            p = canvas.Canvas(buffer, pagesize=letter)
-            width, height = letter
-
-            # Encabezado poliger ecuagenera
-            p.setFont("Helvetica-Bold", 18)
-            p.drawCentredString(width / 2, height - 30, "POLIGER ECUAGENERA")
-
-            # Título
-            p.setFont("Helvetica-Bold", 16)
-            title = f"Mis Polinizaciones - {user.first_name} {user.last_name}".strip()
-            if not title.endswith(user.username):
-                title += f" ({user.username})"
-            p.drawString(50, height - 60, title)
-            
-            if search:
-                p.setFont("Helvetica", 12)
-                p.drawString(50, height - 80, f"Filtro de búsqueda: {search}")
-                y_position = height - 110
-            else:
-                y_position = height - 90
-            
-            # Información de fecha
-            p.setFont("Helvetica", 10)
-            p.drawString(50, y_position, f"Generado el: {datetime.now().strftime('%d/%m/%Y %H:%M')}")
-            p.drawString(50, y_position - 15, f"Total de polinizaciones: {len(polinizaciones)}")
-            
-            y_position -= 50
-            
-            # Encabezados
-            p.setFont("Helvetica-Bold", 10)
-            p.drawString(50, y_position, "Código")
-            p.drawString(150, y_position, "Género")
-            p.drawString(250, y_position, "Especie")
-            p.drawString(350, y_position, "Fecha Pol.")
-            p.drawString(450, y_position, "Estado")
-            
-            y_position -= 20
-            p.setFont("Helvetica", 9)
-            
-            # Datos
-            for pol in polinizaciones:
-                if y_position < 50:  # Nueva página si no hay espacio
-                    p.showPage()
-                    y_position = height - 50
-                    p.setFont("Helvetica", 9)
-                
-                p.drawString(50, y_position, str(pol.codigo or '')[:15])
-                p.drawString(150, y_position, str(pol.genero or '')[:15])
-                p.drawString(250, y_position, str(pol.especie or '')[:15])
-                p.drawString(350, y_position, str(pol.fechapol or '')[:10])
-                p.drawString(450, y_position, str(pol.estado or '')[:10])
-                
-                y_position -= 15
-            
-            p.save()
-            
-            # Obtener PDF del buffer
-            pdf_data = buffer.getvalue()
-            buffer.close()
-            
-            response.write(pdf_data)
-            return response
-
-        except Exception as e:
-            logger.error(f"Error generando PDF simple: {e}")
-            # Retornar HttpResponse en lugar de Response para mantener consistencia
-            return HttpResponse(
-                f'Error generando PDF: {str(e)}',
-                status=500,
-                content_type='text/plain'
-            )
-    
     @action(detail=False, methods=['post'], url_path='predecir-maduracion')
     def predecir_maduracion(self, request):
         """

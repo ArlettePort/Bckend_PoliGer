@@ -7,7 +7,6 @@ from rest_framework.response import Response
 from django.http import JsonResponse, HttpResponse
 from django.db.models import Avg, Count, Q, F, ExpressionWrapper, fields
 from datetime import datetime, timedelta
-import json
 import logging
 
 from ..models import Germinacion, Polinizacion, Notification
