@@ -24,6 +24,7 @@ from ..view_modules.prediccion_views import (
     reentrenar_modelos, conteos_reentrenamiento, reentrenamiento_status,
 )
 from ..view_modules.async_views import get_async_operation_status, delete_async_operation
+from ..view_modules.estadisticas_views import EstadisticasViewSet
 
 # Configurar el router para los ViewSets
 router = DefaultRouter()
@@ -43,6 +44,9 @@ router.register(r'inventarios', views.InventarioViewSet)
 router.register(r'user-profiles', UserProfileViewSet)
 router.register(r'user-management', UserManagementViewSet)
 router.register(r'user-metas', UserMetasViewSet, basename='usermetas')
+
+# ViewSets para estadísticas
+router.register(r'estadisticas', EstadisticasViewSet, basename='estadisticas')
 
 urlpatterns = [
     # Rutas de autenticación
