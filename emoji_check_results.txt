@@ -1,0 +1,13 @@
+Found 12 lines with emojis in logger calls:
+  .\laboratorio\integrations\calendar_integration.py:92:             logger.info(f"📅 CalendarViewSet._get_polinizaciones - Polinizaciones encontradas: {queryset.count()}")
+  .\laboratorio\integrations\calendar_integration.py:163:             logger.info(f"📅 CalendarViewSet._get_germinaciones - Germinaciones encontradas: {queryset.count()}")
+  .\laboratorio\integrations\calendar_integration.py:322:             logger.info(f"📅 CalendarViewSet.stats - Estadísticas: {stats}")
+  .\laboratorio\management\commands\iniciar_scheduler.py:38:     logger.info("🔄 Ejecutando envío de recordatorios automáticos...")
+  .\laboratorio\management\commands\iniciar_scheduler.py:59:     logger.info("🔔 Ejecutando verificación de alertas de revisión...")
+  .\laboratorio\ml\predictors\xgboost_polinizacion_predictor.py:284:                         logger.warning(f"⚠️  Categoría nueva en '{col}': '{valor}'")
+  .\laboratorio\view_modules\germinacion_views.py:189:                     logger.info(f"⚡ Recordatorio inmediato enviado para germinación {germinacion.id}")
+  .\laboratorio\view_modules\germinacion_views.py:272:                 logger.info(f"📊 Resultado del servicio: {result['count']} germinaciones totales, página {result['current_page']}/{result['total_pages']}")
+  .\scripts\ejecutar_alertas_diarias.py:31:         logger.info("🚀 Iniciando ejecución de alertas diarias")
+  .\scripts\ejecutar_alertas_diarias.py:42:         logger.info("📋 Resultado de la ejecución:")
+  .\scripts\ejecutar_alertas_diarias.py:47:         logger.info("✅ Ejecución de alertas diarias completada exitosamente")
+  .\scripts\ejecutar_alertas_diarias.py:50:         logger.error(f"❌ Error ejecutando alertas diarias: {e}")

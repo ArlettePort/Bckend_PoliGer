@@ -42,6 +42,7 @@ reportlab==4.1.0
 
 # Cache y optimización
 redis==5.0.1
+celery==5.4.0
 
 # Monitoreo y logging
 sentry-sdk==2.0.0

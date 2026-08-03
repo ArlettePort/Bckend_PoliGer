@@ -65,6 +65,9 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Middlewares personalizados para seguridad y logging
+    "laboratorio.middleware.RequestLoggingMiddleware",
+    "laboratorio.middleware.SafeErrorHandlingMiddleware",
 ]
 
 ROOT_URLCONF = "backend.urls"
@@ -145,6 +148,14 @@ REST_FRAMEWORK = {
         'laboratorio.renderers.BinaryFileRenderer',
     ),
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    'DEFAULT_THROTTLE_CLASSES': (
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ),
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '100/hour',
+        'user': '1000/hour',
+    },
 }
 
 # ============================================================================
@@ -448,3 +459,22 @@ DEFAULT_FROM_EMAIL = os.environ.get('EMAIL_HOST_USER', 'noreply@poliger.com')
 # URL y nombre de la aplicación (para enlaces en emails)
 APP_URL = 'https://www.poligerecuagenera.org/login'
 APP_NAME = 'PoliGer - EcuaGenera'
+
+# ============================================================================
+# CELERY CONFIGURATION
+# ============================================================================
+CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://127.0.0.1:6379/0')
+CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'redis://127.0.0.1:6379/0')
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_RESULT_EXPIRES = 3600  # 1 hora
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_TIME_LIMIT = 30 * 60  # 30 minutos
+
+# Celery beat schedule
+CELERY_BEAT_SCHEDULE = {
+    'check-notifications': {
+        'task': 'laboratorio.tasks.check_and_send_notifications',
+        'schedule': 60.0,  # Cada minuto
+    },
+}

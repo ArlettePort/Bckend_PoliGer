@@ -1,0 +1,155 @@
+from celery import shared_task, Task
+from django.core.cache import cache
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+class CallbackTask(Task):
+    def on_success(self, retval, task_id, args, kwargs):
+        """Success callback"""
+        logger.info(f"Task {task_id} completed successfully")
+
+    def on_failure(self, exc, task_id, args, kwargs, einfo):
+        """Failure callback"""
+        logger.error(f"Task {task_id} failed with exception: {exc}")
+
+
+@shared_task(
+    time_limit=3600,  # 1 hora máximo
+    soft_time_limit=3500,  # Alerta a los 58 minutos
+    base=CallbackTask,
+    bind=True,
+)
+def reentrenar_modelos_task(self, modelo, user_id):
+    """Task asíncrona para reentrenamiento de modelos ML"""
+    from .services.reentrenamiento_service import reentrenamiento_service
+    from django.contrib.auth.models import User
+
+    try:
+        usuario = User.objects.get(id=user_id)
+        logger.info(f"Iniciando reentrenamiento de {modelo} por {usuario.username}")
+
+        service = reentrenamiento_service
+
+        if modelo == 'polinizacion':
+            resultado = service.reentrenar_polinizacion()
+            from .ml.predictors.xgboost_polinizacion_predictor import reload_predictor
+            reload_predictor()
+            logger.info(f"Predictor de polinización recargado")
+
+        elif modelo == 'germinacion':
+            resultado = service.reentrenar_germinacion()
+            from .ml.predictors.germinacion_predictor import reload_germinacion_predictor
+            reload_germinacion_predictor()
+            logger.info(f"Predictor de germinación recargado")
+
+        else:  # ambos
+            resultado_pol = service.reentrenar_polinizacion()
+            from .ml.predictors.xgboost_polinizacion_predictor import reload_predictor
+            reload_predictor()
+
+            resultado_germ = service.reentrenar_germinacion()
+            from .ml.predictors.germinacion_predictor import reload_germinacion_predictor
+            reload_germinacion_predictor()
+
+            resultado = {'polinizacion': resultado_pol, 'germinacion': resultado_germ}
+
+        logger.info(f"Reentrenamiento completado exitosamente: {modelo}")
+        return {'success': True, 'resultado': resultado, 'modelo': modelo}
+
+    except User.DoesNotExist:
+        logger.error(f"Usuario no encontrado: {user_id}")
+        return {'success': False, 'error': 'Usuario no encontrado'}
+
+    except Exception as e:
+        logger.exception(f"Error en reentrenamiento de {modelo}")
+        raise
+
+    finally:
+        # Limpiar lock siempre
+        cache.delete('reentrenamiento_activo')
+
+
+@shared_task(
+    time_limit=60,
+    autoretry_for=(Exception,),
+    retry_kwargs={'max_retries': 3, 'countdown': 60},
+)
+def verificar_recordatorio_task(polinizacion_id):
+    """Task asíncrona para verificar y enviar recordatorio de polinización"""
+    from .models import Polinizacion
+    from .services.recordatorio_service import recordatorio_service
+
+    try:
+        polinizacion = Polinizacion.objects.select_for_update(
+            skip_locked=True
+        ).get(id=polinizacion_id)
+
+        enviado = recordatorio_service.verificar_y_notificar_polinizacion(polinizacion)
+
+        if enviado:
+            logger.info(f"Recordatorio enviado para polinización {polinizacion.numero}")
+
+        return {'success': True, 'enviado': enviado, 'polinizacion_id': polinizacion_id}
+
+    except Polinizacion.DoesNotExist:
+        logger.warning(f"Polinización no encontrada: {polinizacion_id}")
+        return {'success': False, 'error': 'Polinización no encontrada'}
+
+
+@shared_task(
+    time_limit=30,
+    autoretry_for=(Exception,),
+    retry_kwargs={'max_retries': 2, 'countdown': 30},
+)
+def crear_notificacion_task(usuario_id, polinizacion_id, tipo, data=None):
+    """Task asíncrona para crear notificación de polinización"""
+    from django.contrib.auth.models import User
+    from .models import Polinizacion
+    from .services.notification_service import notification_service
+
+    try:
+        usuario = User.objects.get(id=usuario_id)
+        polinizacion = Polinizacion.objects.get(id=polinizacion_id)
+
+        notification_service.crear_notificacion_polinizacion(
+            usuario=usuario,
+            polinizacion=polinizacion,
+            tipo=tipo
+        )
+
+        logger.info(f"Notificación creada para polinización {polinizacion.numero}")
+        return {'success': True, 'polinizacion_id': polinizacion_id}
+
+    except (User.DoesNotExist, Polinizacion.DoesNotExist) as e:
+        logger.warning(f"Entidad no encontrada en notificación: {type(e).__name__}")
+        return {'success': False, 'error': 'Entidad no encontrada'}
+
+
+@shared_task(name='laboratorio.tasks.check_and_send_notifications')
+def check_and_send_notifications():
+    """Task periódica para verificar y enviar notificaciones"""
+    from .models import Polinizacion
+    from django.utils import timezone
+    from datetime import timedelta
+
+    try:
+        logger.info("Iniciando verificación de notificaciones")
+
+        # Obtener polinizaciones próximas a madurar
+        fecha_limite = timezone.now().date() + timedelta(days=5)
+        polinizaciones = Polinizacion.objects.filter(
+            fechamad__lte=fecha_limite,
+            estado__in=['EN_PROCESO', 'PENDIENTE']
+        )
+
+        for polinizacion in polinizaciones:
+            verificar_recordatorio_task.delay(polinizacion.id)
+
+        logger.info(f"Verificación completada: {polinizaciones.count()} polinizaciones revisadas")
+        return {'success': True, 'count': polinizaciones.count()}
+
+    except Exception as e:
+        logger.exception("Error en verificación de notificaciones")
+        raise

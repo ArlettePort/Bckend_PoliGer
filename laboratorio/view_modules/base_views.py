@@ -191,30 +191,113 @@ class BaseServiceViewSet(viewsets.ModelViewSet):
 
 class ErrorHandlerMixin:
     """
-    Mixin para manejo consistente de errores
+    Mixin para manejo consistente de errores sin exposición de internals
+    - Registra detalles completos en logs
+    - Devuelve al cliente solo mensajes genéricos seguros
     """
-    
-    def handle_error(self, error, default_message="Error en la operación"):
-        """Maneja errores de forma consistente"""
-        if isinstance(error, (ValidationError, DRFValidationError)):
-            if hasattr(error, 'message_dict'):
-                return Response(error.message_dict, status=status.HTTP_400_BAD_REQUEST)
-            elif hasattr(error, 'detail'):
-                return Response({'error': error.detail}, status=status.HTTP_400_BAD_REQUEST)
-            else:
-                return Response({'error': str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
+    # Mapeo de errores internos a mensajes públicos seguros
+    ERROR_MESSAGES = {
+        'database_constraint': 'Datos duplicados o restricción violada. Verifica que los datos sean únicos.',
+        'not_found': 'Recurso no encontrado.',
+        'permission_denied': 'No tienes permisos para realizar esta acción.',
+        'validation_failed': 'Los datos proporcionados no son válidos.',
+        'server_error': 'Error procesando tu solicitud. Inténtalo de nuevo más tarde.',
+        'timeout': 'La solicitud tardó demasiado. Inténtalo de nuevo.',
+        'malformed_request': 'Solicitud inválida. Verifica el formato de los datos.',
+    }
+
+    def _sanitize_error_message(self, error_str: str) -> str:
+        """Sanitiza mensajes de error para no exponer internals"""
+        # Palabras/patrones peligrosos a filtrar
+        dangerous_patterns = [
+            'database',
+            'postgresql',
+            'mysql',
+            'sql',
+            'table',
+            'column',
+            'constraint',
+            'traceback',
+            'line',
+            'file',
+            'import',
+            'module',
+            'settings.py',
+            'settings.SECRET_KEY',
+            'environ',
+            'DEBUG',
+            'ALLOWED_HOSTS',
+        ]
+
+        result = error_str.lower()
+        for pattern in dangerous_patterns:
+            if pattern in result:
+                return self.ERROR_MESSAGES['server_error']
+
+        return error_str
+
+    def handle_error(self, error, default_message="Error en la operación", http_status=None):
+        """Maneja errores de forma consistente sin exponer internals"""
+
+        # Validación - retornar campos específicos
+        if isinstance(error, (ValidationError, DRFValidationError)):
+            logger.warning(f"{default_message} - Validation Error: {error}")
+
+            if hasattr(error, 'message_dict'):
+                # Mantener estructura de validación pero sanitizar mensajes
+                sanitized = {}
+                for field, msgs in error.message_dict.items():
+                    sanitized[field] = [self._sanitize_error_message(str(m)) for m in msgs]
+                return Response(
+                    {'error': 'Validación fallida', 'details': sanitized},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            elif hasattr(error, 'detail'):
+                msg = self._sanitize_error_message(str(error.detail))
+                return Response(
+                    {'error': msg},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            else:
+                msg = self._sanitize_error_message(str(error))
+                return Response(
+                    {'error': msg},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        # Integrity - no exponer estructura de base de datos
         if isinstance(error, IntegrityError):
             logger.warning(f"{default_message} - IntegrityError: {error}")
             return Response(
-                {'error': 'Registro duplicado o restricción de integridad violada'},
+                {'error': self.ERROR_MESSAGES['database_constraint']},
                 status=status.HTTP_409_CONFLICT
             )
 
-        logger.error(f"{default_message}: {error}")
+        # Generic server error - nunca exponer el mensaje interno
+        logger.error(f"{default_message}: {type(error).__name__}: {str(error)}")
+
+        # Usar http_status si se proporciona, sino 500
+        final_status = http_status or status.HTTP_500_INTERNAL_SERVER_ERROR
+
         return Response(
-            {'error': default_message},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            {'error': self.ERROR_MESSAGES['server_error']},
+            status=final_status
+        )
+
+    def handle_not_found(self):
+        """Maneja 404 de forma segura"""
+        return Response(
+            {'error': self.ERROR_MESSAGES['not_found']},
+            status=status.HTTP_404_NOT_FOUND
+        )
+
+    def handle_permission_denied(self):
+        """Maneja 403 de forma segura"""
+        logger.warning("Acceso denegado a recurso protegido")
+        return Response(
+            {'error': self.ERROR_MESSAGES['permission_denied']},
+            status=status.HTTP_403_FORBIDDEN
         )
 
 

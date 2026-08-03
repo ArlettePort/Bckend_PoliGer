@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django_filters.rest_framework import DjangoFilterBackend
 from django.http import HttpResponse
+from django.db import transaction
 from django.db.models import Q, Count
 from django.utils import timezone
 from django.conf import settings
@@ -92,7 +93,49 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.service = germinacion_service
-    
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        """Actualiza germinación con lock para evitar race conditions"""
+        partial = kwargs.pop('partial', False)
+        obj_id = kwargs.get('pk')
+
+        try:
+            obj = Germinacion.objects.select_for_update().get(pk=obj_id)
+        except Germinacion.DoesNotExist:
+            return Response(
+                {'error': 'Germinación no encontrada'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Verificar permisos
+        try:
+            self.check_object_permissions(request, obj)
+        except Exception as e:
+            return Response(
+                {'error': 'No tienes permisos para editar'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Validar datos
+        serializer = self.get_serializer(obj, data=request.data, partial=partial)
+        if not serializer.is_valid():
+            return Response(
+                {'error': serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Actualizar dentro de la transacción
+        try:
+            serializer.save()
+            return Response(serializer.data)
+        except Exception as e:
+            logger.error(f"Error actualizando germinación {obj_id}: {e}")
+            return Response(
+                {'error': 'Error actualizando germinación'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     def get_queryset(self):
         """Optimizar consulta con select_related y prefetch_related"""
         return Germinacion.objects.select_related(

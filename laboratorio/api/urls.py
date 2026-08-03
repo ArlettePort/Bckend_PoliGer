@@ -21,7 +21,7 @@ from ..view_modules.prediccion_views import (
     especies_promedios_germinacion, prediccion_polinizacion_ml, model_info,
     prediccion_germinacion_ml, germinacion_model_info,
     germinaciones_validadas, exportar_reentrenamiento_germinacion,
-    reentrenar_modelos, conteos_reentrenamiento,
+    reentrenar_modelos, conteos_reentrenamiento, reentrenamiento_status,
 )
 
 # Configurar el router para los ViewSets
@@ -133,6 +133,7 @@ urlpatterns = [
     # REENTRENAMIENTO DE MODELOS ML (solo admins)
     # =============================================================================
     path('api/predicciones/reentrenar/', reentrenar_modelos, name='reentrenar_modelos'),
+    path('api/predicciones/reentrenamiento-status/<str:task_id>/', reentrenamiento_status, name='reentrenamiento_status'),
     path('api/predicciones/conteos-reentrenamiento/', conteos_reentrenamiento, name='conteos_reentrenamiento'),
 
 ]

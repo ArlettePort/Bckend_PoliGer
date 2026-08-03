@@ -1,8 +1,9 @@
 """
 Vistas para predicciones y alertas
 """
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.throttling import UserRateThrottle
 from ..permissions import IsAdministrator
 from rest_framework.response import Response
 from django.http import JsonResponse
@@ -14,8 +15,18 @@ from ..models import Polinizacion, Germinacion
 from ..serializers import PolinizacionSerializer
 from ..services.prediccion_service import prediccion_service
 from ..permissions import require_germinacion_access, require_polinizacion_access
+from ..decorators import safe_endpoint
 
 logger = logging.getLogger(__name__)
+
+# Throttles personalizados para operaciones sensibles
+class ReentrenamientoThrottle(UserRateThrottle):
+    scope = 'reentrenamiento'
+    rate = '5/hour'  # Max 5 reentrenamientos por hora
+
+class ConteosReentrenamientoThrottle(UserRateThrottle):
+    scope = 'conteos_reentrenamiento'
+    rate = '60/hour'  # Max 60 consultas por hora
 
 
 @api_view(['POST'])
@@ -768,60 +779,150 @@ def exportar_reentrenamiento_germinacion(request):
 
 @api_view(['POST'])
 @permission_classes([IsAdministrator])
+@throttle_classes([ReentrenamientoThrottle])
 def reentrenar_modelos(request):
     """
-    Reentrena los modelos ML con datos actuales de la DB.
+    Reentrena los modelos ML con datos actuales de la DB (ASÍNCRONO).
     Solo admins. Requiere mínimo 1000 registros válidos por modelo.
 
     Body: { "modelo": "polinizacion" | "germinacion" | "ambos" }
+
+    Response (202 Accepted):
+    {
+        "success": true,
+        "message": "Reentrenamiento iniciado",
+        "task_id": "abc123...",
+        "modelo": "polinizacion",
+        "status_url": "/api/predicciones/reentrenamiento-status/abc123/"
+    }
     """
-    from ..services.reentrenamiento_service import ReentrenamientoService
-    from ..ml.predictors.xgboost_polinizacion_predictor import reload_predictor
-    from ..ml.predictors.germinacion_predictor import reload_germinacion_predictor
+    from django.core.cache import cache
+    from ..tasks import reentrenar_modelos_task
 
     modelo = request.data.get('modelo', 'ambos')
     modelos_validos = ('polinizacion', 'germinacion', 'ambos')
 
+    # Validar tipo
+    if not isinstance(modelo, str):
+        logger.warning(f"Modelo debe ser string, recibido: {type(modelo)}")
+        return Response({'error': 'Modelo debe ser string'}, status=400)
+
+    # Validar valores
     if modelo not in modelos_validos:
+        logger.warning(f"Modelo inválido: {modelo}")
         return Response(
             {'error': f'Modelo inválido. Opciones válidas: {", ".join(modelos_validos)}'},
             status=400
         )
 
-    service = ReentrenamientoService()
+    # Verificar si hay reentrenamiento activo (evitar race condition)
+    lock_key = 'reentrenamiento_activo'
+    if cache.get(lock_key):
+        logger.warning(f"Intento de reentrenamiento cuando uno está activo, usuario: {request.user.username}")
+        return Response(
+            {
+                'error': 'Ya hay un reentrenamiento en progreso. Intenta en 5 minutos.',
+                'message': 'Un administrador ya inició un reentrenamiento. Por favor espera a que termine antes de iniciar otro.'
+            },
+            status=429
+        )
+
+    # Establecer lock
+    cache.set(lock_key, True, 3600)  # 1 hora timeout
 
     try:
-        if modelo == 'polinizacion':
-            resultado = service.reentrenar_polinizacion()
-            reload_predictor()
-            logger.info(f"Modelo de Polinización reentrenado por {request.user.username}")
-            return Response(resultado, status=200)
+        # Enviar task asíncrona a Celery
+        task = reentrenar_modelos_task.delay(modelo, request.user.id)
 
-        elif modelo == 'germinacion':
-            resultado = service.reentrenar_germinacion()
-            reload_germinacion_predictor()
-            logger.info(f"Modelo de Germinación reentrenado por {request.user.username}")
-            return Response(resultado, status=200)
+        logger.info(f"Reentrenamiento iniciado por {request.user.username}: {modelo} (task_id={task.id})")
 
-        else:  # ambos
-            resultado_pol = service.reentrenar_polinizacion()
-            reload_predictor()
-            resultado_germ = service.reentrenar_germinacion()
-            reload_germinacion_predictor()
-            logger.info(f"Ambos modelos ML reentrenados por {request.user.username}")
-            return Response({'polinizacion': resultado_pol, 'germinacion': resultado_germ}, status=200)
-
-    except ValueError as e:
-        logger.warning(f"Reentrenamiento rechazado: {e}")
-        return Response({'error': str(e)}, status=400)
+        return Response(
+            {
+                'success': True,
+                'message': 'Reentrenamiento iniciado. Esto puede tardar 30 minutos.',
+                'task_id': task.id,
+                'modelo': modelo,
+                'status_url': f'/api/predicciones/reentrenamiento-status/{task.id}/'
+            },
+            status=202  # 202 Accepted
+        )
 
     except Exception as e:
-        logger.error(f"Error en reentrenamiento de modelos: {e}", exc_info=True)
-        return Response({'error': f'Error interno durante el reentrenamiento: {str(e)}'}, status=500)
+        logger.exception(f"Error iniciando reentrenamiento")
+        cache.delete(lock_key)  # Limpiar lock si falla
+        return Response(
+            {'error': 'No se pudo iniciar el reentrenamiento. Intenta más tarde.'},
+            status=500
+        )
 
 
 @api_view(['GET'])
 @permission_classes([IsAdministrator])
+def reentrenamiento_status(request, task_id):
+    """
+    Obtiene el estado de un reentrenamiento asíncrono.
+    NO expone detalles internos de errores.
+    """
+    from ..tasks import reentrenar_modelos_task
+    from django.core.cache import cache
+
+    try:
+        # Validar task_id es UUID válido
+        if not isinstance(task_id, str) or len(task_id) < 10:
+            return Response(
+                {'error': 'ID de tarea inválido'},
+                status=400
+            )
+
+        task_result = reentrenar_modelos_task.AsyncResult(task_id)
+
+        response_data = {
+            'task_id': task_id,
+            'status': task_result.status,
+        }
+
+        if task_result.status == 'PENDING':
+            response_data['message'] = 'La tarea está en la cola'
+            response_data['progress'] = 0
+
+        elif task_result.status == 'STARTED':
+            response_data['message'] = 'Reentrenamiento en progreso'
+            response_data['progress'] = 50
+
+        elif task_result.status == 'SUCCESS':
+            response_data['message'] = 'Reentrenamiento completado exitosamente'
+            response_data['result'] = task_result.result
+            response_data['progress'] = 100
+            cache.delete('reentrenamiento_activo')
+
+        elif task_result.status == 'FAILURE':
+            # NO exponer detalles del error interno
+            response_data['message'] = 'Error en el reentrenamiento'
+            response_data['error'] = 'No se pudo completar el reentrenamiento. Contacta a soporte si el problema persiste.'
+            response_data['progress'] = 0
+            # Log el error interno para debugging
+            logger.error(f"Task {task_id} failed: {type(task_result.info).__name__}: {str(task_result.info)}")
+            cache.delete('reentrenamiento_activo')
+
+        elif task_result.status == 'RETRY':
+            response_data['message'] = 'Reintentando después de un error'
+            response_data['progress'] = 25
+
+        return Response(response_data)
+
+    except Exception as e:
+        # Log error completo internamente
+        logger.exception(f"Error obteniendo estado del reentrenamiento: {task_id}")
+        # Respuesta genérica al cliente
+        return Response(
+            {'error': 'No se pudo obtener el estado del reentrenamiento. Intenta de nuevo más tarde.'},
+            status=500
+        )
+
+
+@api_view(['GET'])
+@permission_classes([IsAdministrator])
+@throttle_classes([ConteosReentrenamientoThrottle])
 def conteos_reentrenamiento(request):
     """
     Retorna el conteo de registros FINALIZADOS disponibles para reentrenamiento.

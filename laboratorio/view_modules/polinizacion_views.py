@@ -5,7 +5,10 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from django.http import HttpResponse
+from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.db.models import Q, Count
 from django.utils import timezone
@@ -30,6 +33,14 @@ from ..core.models import UserProfile
 logger = logging.getLogger(__name__)
 
 
+# Paginación para Polinizaciones
+class PolinizacionPagination(PageNumberPagination):
+    """Paginación estándar para listados de polinizaciones"""
+    page_size = 50
+    page_size_query_param = 'page_size'
+    max_page_size = 200
+
+
 class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandlerMixin, SearchMixin):
     """
     ViewSet para Polinizaciones usando servicios de negocio
@@ -37,8 +48,9 @@ class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandle
     queryset = Polinizacion.objects.all()
     serializer_class = PolinizacionSerializer
     service_class = type(polinizacion_service)
+    pagination_class = PolinizacionPagination  # ✓ Paginación obligatoria
     # NO definir permission_classes aquí - dejar que RoleBasedViewSetMixin lo maneje
-    
+
     # Definir permisos por acción
     role_permissions = {
         'list': CanViewPolinizaciones,
@@ -74,7 +86,50 @@ class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandle
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.service = polinizacion_service
-    
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        """Actualiza polinización con lock para evitar race conditions"""
+        partial = kwargs.pop('partial', False)
+        obj_id = kwargs.get('pk')
+
+        try:
+            # Obtener objeto con lock exclusivo para evitar race conditions
+            obj = Polinizacion.objects.select_for_update().get(pk=obj_id)
+        except Polinizacion.DoesNotExist:
+            return Response(
+                {'error': 'Polinización no encontrada'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Verificar permisos
+        try:
+            self.check_object_permissions(request, obj)
+        except Exception as e:
+            return Response(
+                {'error': 'No tienes permisos para editar'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Validar datos
+        serializer = self.get_serializer(obj, data=request.data, partial=partial)
+        if not serializer.is_valid():
+            return Response(
+                {'error': serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Actualizar dentro de la transacción
+        try:
+            serializer.save()
+            return Response(serializer.data)
+        except Exception as e:
+            logger.error(f"Error actualizando polinización {obj_id}: {e}")
+            return Response(
+                {'error': 'Error actualizando polinización'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     def get_queryset(self):
         """Optimizar consulta con select_related"""
         from django.db.models import Q
