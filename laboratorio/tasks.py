@@ -147,6 +147,106 @@ def crear_notificacion_task(usuario_id, polinizacion_id, tipo, data=None):
         return {'success': False, 'error': 'Entidad no encontrada'}
 
 
+@shared_task(name='laboratorio.tasks.guardar_snapshot_diario')
+def guardar_snapshot_diario():
+    """Tarea periódica para guardar snapshots de estadísticas diarias"""
+    from django.utils import timezone
+    from datetime import date
+    from .models.estadisticas_models import EstadisticasModeloSnapshot, AlertaEstadisticas
+    from .ml.predictors import get_predictor, get_germinacion_predictor
+
+    try:
+        predictor_pol = get_predictor()
+        predictor_germ = get_germinacion_predictor()
+        hoy = timezone.now().date()
+
+        # Snapshot Polinización
+        if predictor_pol and predictor_pol.model_loaded:
+            stats_pol = predictor_pol.telemetry_stats
+            confianza_prom = (stats_pol['confianza_sum'] / stats_pol['total_predictions']
+                            if stats_pol['total_prediction'] > 0 else 0)
+
+            EstadisticasModeloSnapshot.objects.update_or_create(
+                modelo='polinizacion',
+                fecha=hoy,
+                defaults={
+                    'r2': 0.9563,
+                    'rmse': 19.43,
+                    'mae': 10.22,
+                    'total_predicciones': stats_pol.get('total_predictions', 0),
+                    'cache_hits': stats_pol.get('cache_hits', 0),
+                    'confianza_promedio': confianza_prom,
+                    'confianza_min': stats_pol.get('confianza_min', 100),
+                    'confianza_max': stats_pol.get('confianza_max', 0),
+                }
+            )
+
+            # Generar/Resolver alertas
+            if confianza_prom < 70:
+                AlertaEstadisticas.objects.get_or_create(
+                    modelo='polinizacion',
+                    tipo_alerta='confianza_baja',
+                    estado='activa',
+                    defaults={
+                        'descripcion': f'Confianza: {confianza_prom:.1f}%',
+                        'valor_actual': confianza_prom,
+                        'valor_umbral': 70,
+                    }
+                )
+            else:
+                AlertaEstadisticas.objects.filter(
+                    modelo='polinizacion',
+                    tipo_alerta='confianza_baja',
+                    estado='activa'
+                ).update(estado='resuelta', fecha_resolucion=timezone.now())
+
+        # Snapshot Germinación (igual)
+        if predictor_germ and predictor_germ.model_loaded:
+            stats_germ = predictor_germ.telemetry_stats
+            confianza_prom = (stats_germ['confianza_sum'] / stats_germ['total_predictions']
+                            if stats_germ['total_predictions'] > 0 else 0)
+
+            EstadisticasModeloSnapshot.objects.update_or_create(
+                modelo='germinacion',
+                fecha=hoy,
+                defaults={
+                    'r2': 0.85,
+                    'rmse': 52.0,
+                    'mae': 37.0,
+                    'total_predicciones': stats_germ.get('total_predictions', 0),
+                    'cache_hits': stats_germ.get('cache_hits', 0),
+                    'confianza_promedio': confianza_prom,
+                    'confianza_min': stats_germ.get('confianza_min', 100),
+                    'confianza_max': stats_germ.get('confianza_max', 0),
+                }
+            )
+
+            if confianza_prom < 70:
+                AlertaEstadisticas.objects.get_or_create(
+                    modelo='germinacion',
+                    tipo_alerta='confianza_baja',
+                    estado='activa',
+                    defaults={
+                        'descripcion': f'Confianza: {confianza_prom:.1f}%',
+                        'valor_actual': confianza_prom,
+                        'valor_umbral': 70,
+                    }
+                )
+            else:
+                AlertaEstadisticas.objects.filter(
+                    modelo='germinacion',
+                    tipo_alerta='confianza_baja',
+                    estado='activa'
+                ).update(estado='resuelta', fecha_resolucion=timezone.now())
+
+        logger.info("Snapshots diarios guardados exitosamente")
+        return {'success': True}
+
+    except Exception as e:
+        logger.exception(f"Error en guardar_snapshot_diario: {e}")
+        raise
+
+
 @shared_task(name='laboratorio.tasks.check_and_send_notifications')
 def check_and_send_notifications():
     """Task periódica para verificar y enviar notificaciones"""
