@@ -153,15 +153,15 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.UserRateThrottle',
     ),
     'DEFAULT_THROTTLE_RATES': {
-        'anon': '100/hour',           # Anónimos: 100/hora
-        'user': '100/minute',         # Usuarios: 100/minuto (global)
-        'global': '100/min',          # Global: 100 requests/minuto
-        'search': '30/min',           # Búsquedas: 30/minuto
-        'reentrenamiento': '1/hour',  # Reentrenamiento: 1/hora (muy restrictivo)
-        'conteos_reentrenamiento': '60/hour',  # Conteos: 60/hora
+        'anon': '100/h',              # Anónimos: 100/hora
+        'user': '100/m',              # Usuarios: 100/minuto (global)
+        'global': '100/m',            # Global: 100 requests/minuto
+        'search': '30/m',             # Búsquedas: 30/minuto
+        'reentrenamiento': '1/h',     # Reentrenamiento: 1/hora (muy restrictivo)
+        'conteos_reentrenamiento': '60/h',  # Conteos: 60/hora
         'auth': '20/15m',             # Auth: 20 intentos/15min (brute force)
-        'expensive_operations': '2/hour',  # Operaciones caras: 2/hora
-        'bulk_operations': '1/min',   # Operaciones bulk: 1/minuto
+        'expensive_operations': '2/h',  # Operaciones caras: 2/hora
+        'bulk_operations': '1/m',     # Operaciones bulk: 1/minuto
     },
 }
 
