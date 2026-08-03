@@ -340,6 +340,23 @@ def prediccion_polinizacion_ml(request):
                 'details': {field: ['Este campo es requerido'] for field in missing_fields}
             }, status=400)
 
+        # Validar tipos y rangos de datos
+        try:
+            InputValidator.validate_date(request.data.get('fechapol'), 'fechapol')
+            InputValidator.validate_string(request.data.get('genero'), 'genero', min_length=1, max_length=100)
+            InputValidator.validate_string(request.data.get('especie'), 'especie', min_length=1, max_length=200)
+            InputValidator.validate_string(request.data.get('ubicacion'), 'ubicacion', min_length=1, max_length=100)
+            InputValidator.validate_string(request.data.get('responsable'), 'responsable', min_length=1, max_length=100)
+            InputValidator.validate_choice(request.data.get('Tipo'), 'Tipo', ['SELF', 'HYBRID', 'SIBLING', 'HIBRIDO', 'SIBBLING'])
+            InputValidator.validate_integer(request.data.get('cantidad'), 'cantidad', min=1, max=10000)
+            InputValidator.validate_integer(request.data.get('disponible'), 'disponible', min=0, max=1)
+        except DjangoValidationError as e:
+            logger.warning(f"Validación de entrada falló: {e}")
+            return Response({
+                'error': 'Datos de entrada inválidos',
+                'details': str(e)
+            }, status=400)
+
         # Obtener predictor (singleton)
         predictor = get_predictor()
 
@@ -506,6 +523,22 @@ def prediccion_germinacion_ml(request):
             return Response({
                 'error': 'Datos de entrada invalidos',
                 'details': {field: ['Este campo es requerido'] for field in missing_fields}
+            }, status=400)
+
+        # Validar tipos y rangos de datos
+        try:
+            InputValidator.validate_date(request.data.get('fecha_siembra'), 'fecha_siembra')
+            InputValidator.validate_string(request.data.get('especie'), 'especie', min_length=1, max_length=200)
+            InputValidator.validate_choice(request.data.get('clima'), 'clima', ['I', 'IC', 'IW', 'W', 'Cool', 'Intermedio', 'Warm'])
+            InputValidator.validate_choice(request.data.get('estado_capsula'), 'estado_capsula', ['Abierta', 'Cerrada', 'Semiabiert', 'Semiabierta'])
+            InputValidator.validate_integer(request.data.get('s_stock', 0), 's_stock', min=0, max=100000)
+            InputValidator.validate_integer(request.data.get('c_solic', 0), 'c_solic', min=0, max=100000)
+            InputValidator.validate_integer(request.data.get('dispone', 0), 'dispone', min=0, max=1)
+        except DjangoValidationError as e:
+            logger.warning(f"Validación de entrada falló: {e}")
+            return Response({
+                'error': 'Datos de entrada inválidos',
+                'details': str(e)
             }, status=400)
 
         # Obtener predictor (singleton)

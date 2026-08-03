@@ -24,6 +24,7 @@ import os
 import json
 import logging
 import pickle
+import hashlib
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,15 @@ class GerminacionPredictor:
     """Predictor usando modelo Random Forest para Germinación (Singleton)"""
 
     _instance = None
+
+    # Estadísticas de telemetría (compartidas entre instancias)
+    telemetry_stats = {
+        'total_predictions': 0,
+        'cache_hits': 0,
+        'confianza_sum': 0,
+        'confianza_min': 100,
+        'confianza_max': 0,
+    }
 
     def __new__(cls):
         """Implementación del patrón Singleton"""
@@ -53,8 +63,16 @@ class GerminacionPredictor:
         self.numerical_features = None
         self.feature_order = None
         self.model_loaded = False
+        self.especie_stats = {}  # Estadísticas dinámicas por especie
+        self.clima_stats = {}    # Estadísticas dinámicas por clima
+        self.prediction_cache = {}  # Caché de predicciones {hash: resultado}
         self._load_model()
         self._initialized = True
+
+    def _calcular_cache_key(self, fecha_siembra, especie, clima, estado_capsula, s_stock, c_solic, dispone):
+        """Calcula un hash único para los parámetros de entrada"""
+        params = f"{fecha_siembra}|{especie}|{clima}|{estado_capsula}|{s_stock}|{c_solic}|{dispone}"
+        return hashlib.md5(params.encode()).hexdigest()
 
     def _load_model(self):
         """Carga el modelo Random Forest, scaler y configuración"""
@@ -108,6 +126,9 @@ class GerminacionPredictor:
                 logger.error(f"Feature order no encontrado: {feature_order_path}")
                 return
 
+            # Cargar estadísticas dinámicas de germinación
+            self._cargar_estadisticas_dinamicas(base_path)
+
             self.model_loaded = True
             logger.info("="*60)
             logger.info("MODELO RANDOM FOREST GERMINACION CARGADO EXITOSAMENTE")
@@ -120,6 +141,36 @@ class GerminacionPredictor:
         except Exception as e:
             logger.error(f"Error cargando modelo Random Forest: {e}", exc_info=True)
             self.model_loaded = False
+
+    def _cargar_estadisticas_dinamicas(self, base_path):
+        """
+        Carga estadísticas dinámicas de especies y clima desde germinacion_metadata.json
+        Esto reemplaza los valores hardcodeados con valores reales del último reentrenamiento
+        """
+        try:
+            metadata_path = os.path.join(base_path, 'germinacion_metadata.json')
+            if os.path.exists(metadata_path):
+                with open(metadata_path, 'r', encoding='utf-8') as f:
+                    metadata = json.load(f)
+
+                # Las estadísticas se calculan durante reentrenamiento
+                # Si no existen, usar valores por defecto razonables
+                self.especie_stats = metadata.get('especie_stats', {})
+                self.clima_stats = metadata.get('clima_stats', {})
+
+                logger.info(f"Estadísticas dinámicas cargadas:")
+                logger.info(f"  - Especies con datos: {len(self.especie_stats)}")
+                logger.info(f"  - Climas con datos: {len(self.clima_stats)}")
+
+            else:
+                logger.warning(f"Metadata de germinación no encontrada, usando valores por defecto")
+                self.especie_stats = {}
+                self.clima_stats = {}
+
+        except Exception as e:
+            logger.warning(f"Error cargando estadísticas dinámicas: {e}. Usando valores por defecto.")
+            self.especie_stats = {}
+            self.clima_stats = {}
 
     # =========================================================================
     # PIPELINE PASO 1: INGENIERÍA DE CARACTERÍSTICAS
@@ -172,17 +223,43 @@ class GerminacionPredictor:
             0
         )
 
-        # 4. ESTADÍSTICAS POR ESPECIE
-        # NOTA: En producción ideal, estas deberían calcularse de la BD
-        # Por ahora usamos valores por defecto razonables
-        df['ESP_MEAN'] = 90      # Promedio de días de germinación
-        df['ESP_MEDIAN'] = 85
-        df['ESP_STD'] = 50
-        df['ESP_COUNT'] = 1      # Frecuencia de la especie
+        # 4. ESTADÍSTICAS POR ESPECIE (dinámicas del último reentrenamiento)
+        if self.especie_stats:
+            df['ESP_MEAN'] = df['ESPECIE'].map(
+                lambda x: self.especie_stats.get(x, {}).get('mean', 90)
+            ).fillna(90)
+            df['ESP_MEDIAN'] = df['ESPECIE'].map(
+                lambda x: self.especie_stats.get(x, {}).get('median', 85)
+            ).fillna(85)
+            df['ESP_STD'] = df['ESPECIE'].map(
+                lambda x: self.especie_stats.get(x, {}).get('std', 50)
+            ).fillna(50)
+            df['ESP_COUNT'] = df['ESPECIE'].map(
+                lambda x: self.especie_stats.get(x, {}).get('count', 1)
+            ).fillna(1)
+            logger.debug(f"Estadísticas de especie cargadas: {len(self.especie_stats)} especies")
+        else:
+            # Valores por defecto si no hay metadata
+            df['ESP_MEAN'] = 90
+            df['ESP_MEDIAN'] = 85
+            df['ESP_STD'] = 50
+            df['ESP_COUNT'] = 1
+            logger.warning("Usando estadísticas por defecto para especies (sin metadata)")
 
-        # 5. ESTADÍSTICAS POR CLIMA
-        df['CLIMA_MEAN'] = 90
-        df['CLIMA_STD'] = 50
+        # 5. ESTADÍSTICAS POR CLIMA (dinámicas del último reentrenamiento)
+        if self.clima_stats:
+            df['CLIMA_MEAN'] = df['CLIMA'].map(
+                lambda x: self.clima_stats.get(x, {}).get('mean', 90)
+            ).fillna(90)
+            df['CLIMA_STD'] = df['CLIMA'].map(
+                lambda x: self.clima_stats.get(x, {}).get('std', 50)
+            ).fillna(50)
+            logger.debug(f"Estadísticas de clima cargadas: {len(self.clima_stats)} climas")
+        else:
+            # Valores por defecto si no hay metadata
+            df['CLIMA_MEAN'] = 90
+            df['CLIMA_STD'] = 50
+            logger.warning("Usando estadísticas por defecto para clima (sin metadata)")
 
         # 6. AGRUPAR ESPECIE (Top 100 o OTRAS)
         df['ESPECIE_AGRUPADA'] = df['ESPECIE'].apply(
@@ -283,6 +360,16 @@ class GerminacionPredictor:
         # Asegurar que sea un entero positivo >= 1
         dias_predichos = max(1, int(np.round(dias_predichos)))
 
+        # Validar que la predicción esté en rango razonable (5-800 días)
+        if dias_predichos > 800:
+            logger.warning(
+                f"⚠️ Predicción fuera de rango histórico: {dias_predichos} días (máximo esperado: 800)"
+            )
+        elif dias_predichos < 5:
+            logger.warning(
+                f"⚠️ Predicción muy baja: {dias_predichos} días (mínimo esperado: 5)"
+            )
+
         return dias_predichos
 
     # =========================================================================
@@ -314,6 +401,15 @@ class GerminacionPredictor:
         """
         if not self.model_loaded:
             raise ValueError("Modelo Random Forest no esta cargado")
+
+        # Intentar obtener del caché (15 minutos)
+        cache_key = self._calcular_cache_key(fecha_siembra, especie, clima, estado_capsula, s_stock, c_solic, dispone)
+        if cache_key in self.prediction_cache:
+            cached_result, cached_timestamp = self.prediction_cache[cache_key]
+            if (datetime.now() - cached_timestamp).total_seconds() < 900:  # 15 min = 900s
+                logger.info(f"✓ Predicción devuelta desde caché (entrada duplicada)")
+                GerminacionPredictor.telemetry_stats['cache_hits'] += 1
+                return cached_result
 
         try:
             logger.info("="*60)
@@ -375,7 +471,7 @@ class GerminacionPredictor:
             logger.info("="*60)
 
             # Retornar resultado completo
-            return {
+            resultado = {
                 'dias_estimados': dias_predichos,
                 'fecha_estimada_germinacion': fecha_estimada.strftime('%Y-%m-%d'),
                 'confianza': confianza,
@@ -389,6 +485,42 @@ class GerminacionPredictor:
                     'features_usadas': len(self.feature_order)
                 }
             }
+
+            # Registrar telemetría de predicción
+            GerminacionPredictor.telemetry_stats['total_predictions'] += 1
+            GerminacionPredictor.telemetry_stats['confianza_sum'] += confianza
+            GerminacionPredictor.telemetry_stats['confianza_min'] = min(
+                GerminacionPredictor.telemetry_stats['confianza_min'], confianza
+            )
+            GerminacionPredictor.telemetry_stats['confianza_max'] = max(
+                GerminacionPredictor.telemetry_stats['confianza_max'], confianza
+            )
+
+            # Log de telemetría cada 100 predicciones
+            total = GerminacionPredictor.telemetry_stats['total_predictions']
+            if total % 100 == 0:
+                stats = GerminacionPredictor.telemetry_stats
+                confianza_prom = stats['confianza_sum'] / total
+                logger.info(
+                    f"TELEMETRÍA GERMINACIÓN: {total} predicciones, "
+                    f"cache_hits={stats['cache_hits']}, "
+                    f"confianza_prom={confianza_prom:.2f}%, "
+                    f"rango=[{stats['confianza_min']:.1f}%-{stats['confianza_max']:.1f}%]"
+                )
+
+            # Guardar en caché (TTL: 15 minutos)
+            self.prediction_cache[cache_key] = (resultado, datetime.now())
+            logger.debug(f"Predicción guardada en caché (TTL: 15 min)")
+
+            # Limpiar caché antiguo (>15 min)
+            now = datetime.now()
+            expired_keys = [k for k, (_, ts) in self.prediction_cache.items() if (now - ts).total_seconds() > 900]
+            for k in expired_keys:
+                del self.prediction_cache[k]
+            if expired_keys:
+                logger.debug(f"Limpiadas {len(expired_keys)} entradas antiguas del caché")
+
+            return resultado
 
         except Exception as e:
             logger.error(f"Error en prediccion: {e}", exc_info=True)

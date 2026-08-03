@@ -530,6 +530,23 @@ class ReentrenamientoService:
         with open(feature_order_path, 'w', encoding='utf-8') as f:
             json.dump(feature_order, f, indent=2, ensure_ascii=False)
 
+        # Convertir estadísticas a formato serializable para JSON
+        especie_stats_json = {}
+        for especie, row in species_stats.iterrows():
+            especie_stats_json[especie] = {
+                'mean': float(row['mean']),
+                'median': float(row['median']),
+                'std': float(row['std']),
+                'count': int(row['count'])
+            }
+
+        clima_stats_json = {}
+        for clima, row in climate_stats.iterrows():
+            clima_stats_json[clima] = {
+                'mean': float(row['mean']),
+                'std': float(row['std'])
+            }
+
         # Guardar metadata de germinación con versionado
         germinacion_metadata = {
             'version': version,
@@ -540,6 +557,8 @@ class ReentrenamientoService:
             'r2': r2,
             'timestamp': timestamp,
             'metricas_anterior': metrics_anterior,
+            'especie_stats': especie_stats_json,  # Estadísticas dinámicas por especie
+            'clima_stats': clima_stats_json,      # Estadísticas dinámicas por clima
         }
         with open(os.path.join(output_dir, 'germinacion_metadata.json'), 'w', encoding='utf-8') as f:
             json.dump(germinacion_metadata, f, indent=2, ensure_ascii=False)

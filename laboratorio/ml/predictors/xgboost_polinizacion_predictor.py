@@ -16,6 +16,8 @@ import pandas as pd
 from datetime import datetime, timedelta
 import os
 import logging
+import hashlib
+import json
 
 logger = logging.getLogger(__name__)
 
@@ -23,13 +25,28 @@ logger = logging.getLogger(__name__)
 class XGBoostPolinizacionPredictor:
     """Predictor usando modelo XGBoost para Polinización"""
 
+    # Estadísticas de telemetría (compartidas entre instancias)
+    telemetry_stats = {
+        'total_predictions': 0,
+        'cache_hits': 0,
+        'confianza_sum': 0,
+        'confianza_min': 100,
+        'confianza_max': 0,
+    }
+
     def __init__(self):
         self.model = None
         self.label_encoders = None
         self.feature_list = None
         self.metadata = None
         self.model_loaded = False
+        self.prediction_cache = {}  # Caché de predicciones {hash: resultado}
         self._load_model()
+
+    def _calcular_cache_key(self, fechapol, genero, especie, ubicacion, responsable, tipo, cantidad, disponible):
+        """Calcula un hash único para los parámetros de entrada"""
+        params = f"{fechapol}|{genero}|{especie}|{ubicacion}|{responsable}|{tipo}|{cantidad}|{disponible}"
+        return hashlib.md5(params.encode()).hexdigest()
 
     def _load_model(self):
         """Carga el modelo XGBoost y los label encoders"""
@@ -206,6 +223,15 @@ class XGBoostPolinizacionPredictor:
         if not self.model_loaded:
             raise ValueError("Modelo XGBoost no está cargado")
 
+        # Intentar obtener del caché (15 minutos)
+        cache_key = self._calcular_cache_key(fechapol, genero, especie, ubicacion, responsable, tipo, cantidad, disponible)
+        if cache_key in self.prediction_cache:
+            cached_result, cached_timestamp = self.prediction_cache[cache_key]
+            if (datetime.now() - cached_timestamp).total_seconds() < 900:  # 15 min = 900s
+                logger.info(f"✓ Predicción devuelta desde caché (entrada duplicada)")
+                XGBoostPolinizacionPredictor.telemetry_stats['cache_hits'] += 1
+                return cached_result
+
         try:
             logger.info("="*60)
             logger.info("INICIANDO PREDICCIÓN XGBOOST POLINIZACIÓN")
@@ -303,6 +329,16 @@ class XGBoostPolinizacionPredictor:
 
             logger.info(f"Dias predichos: {dias_predichos}")
 
+            # Validar que la predicción esté en rango razonable (1-600 días)
+            if dias_predichos > 600:
+                logger.warning(
+                    f"⚠️ Predicción fuera de rango histórico: {dias_predichos} días (máximo esperado: 600)"
+                )
+            elif dias_predichos < 5:
+                logger.warning(
+                    f"⚠️ Predicción muy baja: {dias_predichos} días (mínimo esperado: 5)"
+                )
+
             # 8. Calcular fecha estimada de maduración
             fecha_estimada = fecha + timedelta(days=dias_predichos)
 
@@ -369,6 +405,40 @@ class XGBoostPolinizacionPredictor:
             if datos_normalizados:
                 resultado['datos_normalizados'] = datos_normalizados
                 logger.debug(f"Datos normalizados automaticamente: {list(datos_normalizados.keys())}")
+
+            # Registrar telemetría de predicción
+            XGBoostPolinizacionPredictor.telemetry_stats['total_predictions'] += 1
+            XGBoostPolinizacionPredictor.telemetry_stats['confianza_sum'] += confianza
+            XGBoostPolinizacionPredictor.telemetry_stats['confianza_min'] = min(
+                XGBoostPolinizacionPredictor.telemetry_stats['confianza_min'], confianza
+            )
+            XGBoostPolinizacionPredictor.telemetry_stats['confianza_max'] = max(
+                XGBoostPolinizacionPredictor.telemetry_stats['confianza_max'], confianza
+            )
+
+            # Log de telemetría cada 100 predicciones
+            total = XGBoostPolinizacionPredictor.telemetry_stats['total_predictions']
+            if total % 100 == 0:
+                stats = XGBoostPolinizacionPredictor.telemetry_stats
+                confianza_prom = stats['confianza_sum'] / total
+                logger.info(
+                    f"TELEMETRÍA POLINIZACIÓN: {total} predicciones, "
+                    f"cache_hits={stats['cache_hits']}, "
+                    f"confianza_prom={confianza_prom:.2f}%, "
+                    f"rango=[{stats['confianza_min']:.1f}%-{stats['confianza_max']:.1f}%]"
+                )
+
+            # Guardar en caché (TTL: 15 minutos)
+            self.prediction_cache[cache_key] = (resultado, datetime.now())
+            logger.debug(f"Predicción guardada en caché (TTL: 15 min)")
+
+            # Limpiar caché antiguo (>15 min)
+            now = datetime.now()
+            expired_keys = [k for k, (_, ts) in self.prediction_cache.items() if (now - ts).total_seconds() > 900]
+            for k in expired_keys:
+                del self.prediction_cache[k]
+            if expired_keys:
+                logger.debug(f"Limpiadas {len(expired_keys)} entradas antiguas del caché")
 
             return resultado
 
