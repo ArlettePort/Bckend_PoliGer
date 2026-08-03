@@ -430,8 +430,21 @@ def get_germinacion_predictor():
 
 
 def reload_germinacion_predictor():
-    """Fuerza la recarga del modelo desde disco. Llamar después de reentrenar."""
+    """
+    Fuerza la recarga del modelo desde disco con patrón atomic swap.
+    Llama después de reentrenar. Usa instancia nueva en paralelo.
+    """
     global _predictor_instance
-    _predictor_instance = None
-    GerminacionPredictor._instance = None
-    return get_germinacion_predictor()
+
+    # Crear nueva instancia en paralelo (no bloquea predicciones)
+    nueva_instancia = GerminacionPredictor()
+
+    if nueva_instancia.model_loaded:
+        # Atomic swap: intercambiar si la nueva cargó correctamente
+        _predictor_instance = nueva_instancia
+        GerminacionPredictor._instance = nueva_instancia
+        logger.info("Modelo Random Forest germinación reemplazado exitosamente (atomic swap)")
+        return nueva_instancia
+    else:
+        logger.error("Modelo nuevo no cargó, manteniendo instancia anterior")
+        return _predictor_instance

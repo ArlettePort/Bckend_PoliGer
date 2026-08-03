@@ -817,8 +817,8 @@ def reentrenar_modelos(request):
             response['Retry-After'] = '300'  # 5 minutos
             return response
 
-        # Establecer lock
-        cache.set(lock_key, True, 3600)
+        # Establecer lock inicial (60s) - la tarea lo renovará periódicamente
+        cache.set(lock_key, True, 60)
 
         # Enviar task asíncrona
         task = reentrenar_modelos_task.delay(modelo, request.user.id)

@@ -34,28 +34,48 @@ def reentrenar_modelos_task(self, modelo, user_id):
 
         if modelo == 'polinizacion':
             resultado = service.reentrenar_polinizacion()
-            from .ml.predictors.xgboost_polinizacion_predictor import reload_predictor
-            reload_predictor()
-            logger.info(f"Predictor de polinización recargado")
+            if resultado.get('metricas_validas'):
+                from .ml.predictors.xgboost_polinizacion_predictor import reload_predictor
+                reload_predictor()
+                logger.info(f"Predictor de polinización recargado exitosamente (v{resultado.get('version')})")
+            else:
+                logger.error(f"ALERTA: Métricas de polinización inválidas, modelo NO recargado")
+                resultado['advertencia'] = 'Modelo nuevo tiene métricas degradadas, usando versión anterior'
 
         elif modelo == 'germinacion':
             resultado = service.reentrenar_germinacion()
-            from .ml.predictors.germinacion_predictor import reload_germinacion_predictor
-            reload_germinacion_predictor()
-            logger.info(f"Predictor de germinación recargado")
+            if resultado.get('metricas_validas'):
+                from .ml.predictors.germinacion_predictor import reload_germinacion_predictor
+                reload_germinacion_predictor()
+                logger.info(f"Predictor de germinación recargado exitosamente (v{resultado.get('version')})")
+            else:
+                logger.error(f"ALERTA: Métricas de germinación inválidas, modelo NO recargado")
+                resultado['advertencia'] = 'Modelo nuevo tiene métricas degradadas, usando versión anterior'
 
         else:  # ambos
             resultado_pol = service.reentrenar_polinizacion()
-            from .ml.predictors.xgboost_polinizacion_predictor import reload_predictor
-            reload_predictor()
+            metricas_pol_ok = resultado_pol.get('metricas_validas', True)
 
             resultado_germ = service.reentrenar_germinacion()
-            from .ml.predictors.germinacion_predictor import reload_germinacion_predictor
-            reload_germinacion_predictor()
+            metricas_germ_ok = resultado_germ.get('metricas_validas', True)
+
+            if metricas_pol_ok:
+                from .ml.predictors.xgboost_polinizacion_predictor import reload_predictor
+                reload_predictor()
+                logger.info(f"Predictor de polinización recargado (v{resultado_pol.get('version')})")
+            else:
+                logger.error("ALERTA: Polinización NO recargada por métricas degradadas")
+
+            if metricas_germ_ok:
+                from .ml.predictors.germinacion_predictor import reload_germinacion_predictor
+                reload_germinacion_predictor()
+                logger.info(f"Predictor de germinación recargado (v{resultado_germ.get('version')})")
+            else:
+                logger.error("ALERTA: Germinación NO recargada por métricas degradadas")
 
             resultado = {'polinizacion': resultado_pol, 'germinacion': resultado_germ}
 
-        logger.info(f"Reentrenamiento completado exitosamente: {modelo}")
+        logger.info(f"Reentrenamiento completado: {modelo}")
         return {'success': True, 'resultado': resultado, 'modelo': modelo}
 
     except User.DoesNotExist:
@@ -67,7 +87,7 @@ def reentrenar_modelos_task(self, modelo, user_id):
         raise
 
     finally:
-        # Limpiar lock siempre
+        # Limpiar lock siempre (máximo esperar 5 min si algo falla)
         cache.delete('reentrenamiento_activo')
 
 

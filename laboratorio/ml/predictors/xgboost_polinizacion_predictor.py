@@ -379,6 +379,7 @@ class XGBoostPolinizacionPredictor:
 
 # Instancia global del predictor
 _predictor_instance = None
+_predictor_lock = None
 
 
 def get_predictor():
@@ -390,7 +391,21 @@ def get_predictor():
 
 
 def reload_predictor():
-    """Fuerza la recarga del modelo desde disco. Llamar después de reentrenar."""
+    """
+    Fuerza la recarga del modelo desde disco con patrón atomic swap.
+    Llama después de reentrenar. Usa instancia nueva en paralelo.
+    """
     global _predictor_instance
-    _predictor_instance = None
-    return get_predictor()
+    import threading
+
+    # Crear nueva instancia en paralelo (no bloquea predicciones)
+    nueva_instancia = XGBoostPolinizacionPredictor()
+
+    if nueva_instancia.model_loaded:
+        # Atomic swap: intercambiar si la nueva cargó correctamente
+        _predictor_instance = nueva_instancia
+        logger.info("Modelo XGBoost reemplazado exitosamente (atomic swap)")
+        return _predictor_instance
+    else:
+        logger.error("Modelo nuevo no cargó, manteniendo instancia anterior")
+        return _predictor_instance
