@@ -29,6 +29,8 @@ from ..api.pagination import StandardResultsSetPagination
 from ..api.filters import GerminacionFilter
 from ..renderers import BinaryFileRenderer
 from ..core.models import UserProfile
+from ..validators import InputValidator, GerminacionValidator
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -96,16 +98,25 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):
-        """Actualiza germinación con lock para evitar race conditions"""
+        """Actualiza germinación con validación de inputs y lock"""
         partial = kwargs.pop('partial', False)
         obj_id = kwargs.get('pk')
 
         try:
+            # Validar ID
+            obj_id = InputValidator.validate_integer(obj_id, 'pk', min_value=1)
+
+            # Obtener objeto con lock exclusivo
             obj = Germinacion.objects.select_for_update().get(pk=obj_id)
         except Germinacion.DoesNotExist:
             return Response(
                 {'error': 'Germinación no encontrada'},
                 status=status.HTTP_404_NOT_FOUND
+            )
+        except DjangoValidationError as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
             )
 
         # Verificar permisos
@@ -117,7 +128,17 @@ class GerminacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandler
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Validar datos
+        # Validar inputs
+        try:
+            validated_data = GerminacionValidator.validate_update_data(request.data)
+        except DjangoValidationError as e:
+            logger.warning(f"Input validation failed: {e}")
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Validar datos con serializer
         serializer = self.get_serializer(obj, data=request.data, partial=partial)
         if not serializer.is_valid():
             return Response(

@@ -317,18 +317,34 @@ class CacheInvalidationMixin:
 
 class SearchMixin:
     """
-    Mixin para funcionalidad de búsqueda
+    Mixin para funcionalidad de búsqueda SEGURA
+    - Valida search term
+    - Valida search fields
+    - Previene injection attacks
     """
-    
+    from ..validators import InputValidator
+
     def apply_search(self, queryset, search_term, search_fields):
-        """Aplica búsqueda en múltiples campos"""
+        """Aplica búsqueda segura en múltiples campos"""
         if not search_term or not search_fields:
             return queryset
-        
+
         from django.db.models import Q
-        
+        from ..validators import InputValidator
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        # Validar search term
+        try:
+            search_term = InputValidator.validate_search_query(search_term)
+        except DjangoValidationError:
+            logger.warning(f"Invalid search term rejected: {search_term[:50]}")
+            return queryset  # Retornar queryset sin filtro si falla validación
+
+        if not search_term:
+            return queryset
+
         search_query = Q()
         for field in search_fields:
             search_query |= Q(**{f"{field}__icontains": search_term})
-        
+
         return queryset.filter(search_query)

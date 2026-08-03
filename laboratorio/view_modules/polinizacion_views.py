@@ -29,6 +29,8 @@ from ..permissions import CanViewPolinizaciones, CanCreatePolinizaciones, CanEdi
 from .base_views import BaseServiceViewSet, ErrorHandlerMixin, SearchMixin
 from ..renderers import BinaryFileRenderer
 from ..core.models import UserProfile
+from ..validators import InputValidator, PolinizacionValidator
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -89,17 +91,25 @@ class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandle
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):
-        """Actualiza polinización con lock para evitar race conditions"""
+        """Actualiza polinización con validación de inputs y lock"""
         partial = kwargs.pop('partial', False)
         obj_id = kwargs.get('pk')
 
         try:
-            # Obtener objeto con lock exclusivo para evitar race conditions
+            # Validar ID
+            obj_id = InputValidator.validate_integer(obj_id, 'pk', min_value=1)
+
+            # Obtener objeto con lock exclusivo
             obj = Polinizacion.objects.select_for_update().get(pk=obj_id)
         except Polinizacion.DoesNotExist:
             return Response(
                 {'error': 'Polinización no encontrada'},
                 status=status.HTTP_404_NOT_FOUND
+            )
+        except DjangoValidationError as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
             )
 
         # Verificar permisos
@@ -111,7 +121,17 @@ class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandle
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Validar datos
+        # Validar inputs
+        try:
+            validated_data = PolinizacionValidator.validate_update_data(request.data)
+        except DjangoValidationError as e:
+            logger.warning(f"Input validation failed: {e}")
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Validar datos con serializer
         serializer = self.get_serializer(obj, data=request.data, partial=partial)
         if not serializer.is_valid():
             return Response(
@@ -322,12 +342,21 @@ class PolinizacionViewSet(RoleBasedViewSetMixin, BaseServiceViewSet, ErrorHandle
     
     @action(detail=False, methods=['get'], url_path='buscar-planta-info')
     def buscar_planta_info(self, request):
-        """Busca información de una planta por código en polinizaciones y germinaciones"""
+        """Busca información de una planta por código (validado)"""
         try:
             codigo = request.GET.get('codigo', '').strip()
-            if not codigo:
+
+            # Validar código
+            try:
+                codigo = InputValidator.validate_string(
+                    codigo,
+                    'codigo',
+                    max_length=50,
+                    allow_empty=False
+                )
+            except DjangoValidationError as e:
                 return Response(
-                    {'error': 'Código es requerido'},
+                    {'error': str(e)},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
